@@ -23,6 +23,13 @@ public enum Dachen {
         return map
     }()
 
+    /// 整串按鍵剛好是一個完整音節時的讀音（評測工具用）。
+    public static func reading(of keys: String) -> String? {
+        let keys = Array(keys)
+        guard let syllable = syllable(in: keys, from: 0), syllable.end == keys.count else { return nil }
+        return syllable.reading
+    }
+
     /// 從 `keys[start]` 起解析一個完整音節（聲母→介音→韻母→聲調，照標準順序）。
     /// 只檢查結構，音節是否真的存在由詞庫判斷。
     static func syllable(in keys: [Character], from start: Int) -> (reading: String, end: Int)? {

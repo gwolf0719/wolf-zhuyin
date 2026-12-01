@@ -161,6 +161,21 @@ public final class UserTypos: @unchecked Sendable {
         }
     }
 
+    /// 更正過（一次也算）的打錯想打的按鍵。次數還不到自動套用的門檻，所以只在和旁邊的字成詞時採用。
+    public func observed(for mistyped: String) -> String? {
+        lock.withLock { corrections[mistyped]?.max(by: { ($0.value, $1.key) < ($1.value, $0.key) })?.key }
+    }
+
+    /// 這串更正過的打錯成詞時，可不可以蓋掉本來能原樣輸出的數字或符號鍵（主014 → 主辦、馬;g4 → 馬上）。
+    /// 按鍵不能變少：多按的 1、2（1台中）可能是真的數字，只放 ↓。全是數字的至少要三個鍵（24、13 是數字）。
+    public func mayCoverRawKeys(_ mistyped: String) -> Bool {
+        guard mistyped.contains(where: { !$0.isNumber }) || mistyped.count >= 3 else { return false }
+        return lock.withLock {
+            guard let best = corrections[mistyped]?.max(by: { ($0.value, $1.key) < ($1.value, $0.key) }) else { return false }
+            return best.key.count >= mistyped.count
+        }
+    }
+
     /// 這串按鍵是不是使用者更正過至少 `minimumCount` 次的「順序顛倒」（9y4 → y94）。
     /// 按鍵一個都沒少、又重複更正過，證據夠強：就算開頭那個數字或符號鍵本來可以原樣輸出（9字），也當成打錯。
     /// 至少要有一個字母鍵，全是數字的（823）仍然當數字。

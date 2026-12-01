@@ -93,6 +93,9 @@ public struct Segmenter: Sendable {
         var isCorrection = false
         /// 修正的是按鍵順序（或使用者自己更正過的打法）。
         var isReorder = false
+        /// 靠使用者自己的更正紀錄、而且和旁邊的字成詞（兩個音節以上）、按鍵沒有變少的修正：
+        /// 可以蓋掉本來能原樣輸出的數字或符號鍵。
+        var isPersonalWord = false
         /// 原樣輸出的單一按鍵。
         var isRawKey = false
         /// 按鍵全是數字的中文詞（187 吧、54 至）。
@@ -109,6 +112,10 @@ public struct Segmenter: Sendable {
         let penalty: Double
         /// 根據使用者自己更正過的紀錄修的：證據夠強，不必再靠旁邊的字成詞。
         var isPersonal = false
+        /// 個人紀錄但次數還不到門檻：要和旁邊的字成詞才採用。
+        var needsWord = false
+        /// 個人紀錄而且按鍵沒有變少（見 `UserTypos.mayCoverRawKeys`）。
+        var keepsKeys = false
         /// 證據夠強，單字也修：順序顛倒又夾著數字或符號鍵（k27、ur8 ），英文不會這樣打；
         /// 或是使用者習慣犯這一類的錯。
         var isStrong = false
@@ -781,12 +788,22 @@ public struct Segmenter: Sendable {
                 && !(edge.end < keys.count && keys[edge.end].isASCIIDigit)
                 && !path.contains { $0.start == edge.end && $0.text.first.map(Self.numberUnits.contains) == true }
         }.map(\.start))
-        return unexplained.isEmpty && strayRimes.isEmpty ? path : bestPath(keys, unexplained: unexplained, strayRimes: strayRimes)
+        // 原樣輸出的數字或符號鍵，但從它開始的幾個鍵是使用者更正過的打錯：成詞的個人修正可以蓋它（主014 → 主辦）。
+        let personalRaw: Set<Int> = typos.map { typos in
+            Set(path.filter { edge in
+                (edge.isRawKey || edge.punctuation != nil) && !keys[edge.start].isASCIILetter && (2...5).contains { length in
+                    edge.start + length <= keys.count && typos.mayCoverRawKeys(String(keys[edge.start..<edge.start + length]))
+                }
+            }.map(\.start))
+        } ?? []
+        return unexplained.isEmpty && strayRimes.isEmpty && personalRaw.isEmpty
+            ? path : bestPath(keys, unexplained: unexplained, strayRimes: strayRimes, personalRaw: personalRaw)
     }
 
     /// - Parameter unexplained: 不修正時沒認出來的字母鍵位置；修正的邊必須至少蓋到其中一個。
     /// - Parameter strayRimes: 聲調後面落單的韻母數字；只有順序顛倒的修正可以蓋。
-    private func bestPath(_ keys: [Character], unexplained: Set<Int>, strayRimes: Set<Int> = []) -> [Edge] {
+    /// - Parameter personalRaw: 原樣輸出的數字或符號鍵、但開頭是使用者更正過的打錯；只有成詞的個人修正可以蓋。
+    private func bestPath(_ keys: [Character], unexplained: Set<Int>, strayRimes: Set<Int> = [], personalRaw: Set<Int> = []) -> [Edge] {
         // 狀態＝（最後一條邊的語言, 最後一個字）。記最後一個字是為了算前後字搭配：
         // 「明天」後面接「再」或「在」，分數不同。每個位置只有幾條邊結束，狀態數量很小。
         struct State: Hashable {
@@ -838,7 +855,8 @@ public struct Segmenter: Sendable {
                     if edge.isDigitOnly, let previous = entry.edge, previous.isRawKey, previous.text.last?.isNumber == true { continue }
                     // 修正只能用在沒認出來的按鍵上，不可以蓋掉本來就打得對的內容。
                     if edge.isCorrection, !(edge.start..<edge.end).contains(where: unexplained.contains),
-                       !(edge.isReorder && (edge.start..<edge.end).contains(where: strayRimes.contains)) { continue }
+                       !(edge.isReorder && (edge.start..<edge.end).contains(where: strayRimes.contains)),
+                       !(edge.isPersonalWord && (edge.start..<edge.end).contains(where: personalRaw.contains)) { continue }
                     // 標點邊維持前一個語言狀態，不算切換。
                     if edge.punctuation != nil, state.language != edge.language { continue }
                     let switched = position > 0 && state.language != edge.language
@@ -1017,6 +1035,8 @@ public struct Segmenter: Sendable {
             var isGuess = false
             /// 修正的那個音節是順序顛倒（或使用者自己更正過的打法）。
             var isReorder = false
+            /// 修正的那個音節是個人紀錄、按鍵沒有變少。
+            var keepsKeys = false
         }
         var chains = [Chain()]
         for _ in 0..<Self.maxSyllablesPerWord where !chains.isEmpty {
@@ -1030,7 +1050,8 @@ public struct Segmenter: Sendable {
                     next.reading += next.reading.isEmpty ? option.reading : "-" + option.reading
                     next.ends.append(option.end)
                     next.penalty += option.penalty
-                    if option.penalty < 0, !option.isPersonal, !option.isStrong { next.isGuess = true }
+                    if option.penalty < 0, (!option.isPersonal && !option.isStrong) || option.needsWord { next.isGuess = true }
+                    if option.keepsKeys { next.keepsKeys = true }
                     if option.penalty < 0, option.isReorder || option.isPersonal { next.isReorder = true }
                     extended.append(next)
                     // 修正過的音節要連同旁邊的字組成一個夠常見的詞才採用：這是「使用者真的想打這個」最強的證據。
@@ -1052,7 +1073,9 @@ public struct Segmenter: Sendable {
                             result.append(Edge(
                                 start: start, end: option.end, language: .chinese, text: homophone.text,
                                 score: homophone.score + next.penalty + weights.chineseWord, reading: next.reading,
-                                syllableEnds: next.ends, isCorrection: next.penalty < 0, isReorder: next.isReorder, isDigitOnly: isDigitOnly
+                                syllableEnds: next.ends, isCorrection: next.penalty < 0, isReorder: next.isReorder,
+                                isPersonalWord: next.keepsKeys && next.ends.count >= 2
+                                    && homophone.score >= weights.typoMinWordScore, isDigitOnly: isDigitOnly
                             ))
                         }
                     }
@@ -1096,7 +1119,16 @@ extension Segmenter {
         var options: [SyllableOption] = []
         var seen: Set<String> = []
         func add(_ reading: String, _ end: Int, _ penalty: Double, isStrong: Bool = false, isReorder: Bool = false) {
-            guard lexicon.syllables.contains(reading), seen.insert("\(reading)@\(end)").inserted else { return }
+            guard lexicon.syllables.contains(reading) else { return }
+            guard seen.insert("\(reading)@\(end)").inserted else {
+                // 同一個解讀已經有「只更正過一次、要成詞」的個人紀錄：通用規則若證據更強（單字也修），不要被它擋掉。
+                if isStrong, let index = options.firstIndex(where: { $0.reading == reading && $0.end == end && $0.needsWord }) {
+                    options[index].needsWord = false
+                    options[index].isStrong = true
+                    options[index].isReorder = options[index].isReorder || isReorder
+                }
+                return
+            }
             options.append(SyllableOption(reading: reading, end: end, penalty: penalty, isStrong: isStrong, isReorder: isReorder))
         }
         if let exact = Dachen.syllable(in: keys, from: start) { add(exact.reading, exact.end, 0) }
@@ -1107,12 +1139,15 @@ extension Segmenter {
         // 使用者自己更正過兩次以上的錯：直接當成他想打的那個音節。
         if let typos {
             for length in 2...5 where start + length <= keys.count {
-                guard let intended = typos.intended(for: String(keys[start..<start + length])),
+                let span = String(keys[start..<start + length])
+                let confirmed = typos.intended(for: span)
+                guard let intended = confirmed ?? typos.observed(for: span),
                       let syllable = Dachen.syllable(in: Array(intended), from: 0), syllable.end == intended.count,
                       lexicon.syllables.contains(syllable.reading),
                       seen.insert("\(syllable.reading)@\(start + length)").inserted else { continue }
                 options.append(SyllableOption(
-                    reading: syllable.reading, end: start + length, penalty: weights.typoPersonal, isPersonal: true
+                    reading: syllable.reading, end: start + length, penalty: weights.typoPersonal, isPersonal: true,
+                    needsWord: confirmed == nil, keepsKeys: typos.mayCoverRawKeys(span)
                 ))
             }
         }

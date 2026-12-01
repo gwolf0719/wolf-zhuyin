@@ -376,3 +376,25 @@ func trailingToneBeforeFinalIsSwapped(typed: String, expected: String, raw: Stri
     reopened.flush()
     #expect(UserTypos.log(besides: url).map(\.mistyped) == ["ke6", "uv84"])
 }
+
+/// 個人紀錄和旁邊的字成詞時就修：只更正過一次的也算，也可以蓋掉原樣輸出的數字或符號鍵
+/// （2026-12-01：單字沒修好的打錯放進常用詞裡，原本只修好 11%）。
+@Test func personalRecordsApplyWhenTheyFormAWord() {
+    var personal = segmenter
+    personal.typos = UserTypos(corrections: [
+        "014": ["104": 1], "5k": ["5k4": 1], ";g4": ["g;4": 1], "1w96": ["w96": 1], "13": ["183": 2],
+    ])
+    func text(_ keys: String) -> String { personal.segment(keys).map(\.text).joined() }
+    #expect(text("5j3014") == "主辦")
+    #expect(text("5ku;4") == "這樣")
+    #expect(text("a83;g4") == "馬上")
+    // 只更正過一次、沒有成詞：照打。
+    #expect(text("5k") == "5k")
+    // 不成詞的數字仍是數字。
+    #expect(text("2u4014cl4").contains("014"))
+    // 按鍵會變少的（多按的 1）和兩個鍵的純數字（13）不蓋掉數字。
+    #expect(text("1w965j/ ") == "1台中")
+    #expect(text("2u413ek7").contains("13"))
+    // 英文與代號不受影響。
+    for code in ["git status", "npm run", "x86", "v3"] { #expect(text(code) == code) }
+}

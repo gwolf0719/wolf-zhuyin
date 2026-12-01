@@ -128,7 +128,9 @@ case "personal":
         ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/WolfZhuyin")
     let verbose = arguments.dropFirst().contains("-v")
     let typos = UserTypos(fileURL: directory.appendingPathComponent("typos.json")).all
-    var generic = 0, withHabits = 0
+    var generic = 0, withHabits = 0, inUse = 0, inUseCount = 0, total = 0
+    var actualSegmenter = segmenter
+    actualSegmenter.typos = UserTypos(corrections: typos)
     for (mistyped, intended) in typos.sorted(by: { $0.key < $1.key }) {
         guard let target = intended.max(by: { $0.value < $1.value })?.key else { continue }
         let expected = segmenter.segment(target).map(\.text).joined()
@@ -140,11 +142,44 @@ case "personal":
         var personal = segmenter
         personal.typos = UserTypos(corrections: others)
         let habitual = personal.segment(mistyped).map(\.text).joined()
+        // 實際使用：全部紀錄都在（含這一筆本身），也就是下次再打出同一個錯時會看到的結果。
+        let actual = actualSegmenter.segment(mistyped).map(\.text).joined()
+        let count = intended.values.reduce(0, +)
         if plain == expected { generic += 1 }
         if habitual == expected { withHabits += 1 }
-        if verbose { print("打錯 \(mistyped) → 想打 \(expected)：一般規則「\(plain)」、加上習慣「\(habitual)」") }
+        if actual == expected { inUse += 1; inUseCount += count }
+        total += count
+        if verbose { print("打錯 \(mistyped) → 想打 \(expected)（\(target)，\(count) 次）：一般規則「\(plain)」、加上習慣「\(habitual)」、實際「\(actual)」\(actual == expected ? "" : " ✗")") }
     }
-    print("打錯紀錄 \(typos.count) 筆：一般規則修好 \(generic)，加上習慣（不含該筆本身）修好 \(withHabits)")
+    print("打錯紀錄 \(typos.count) 筆：一般規則修好 \(generic)，加上習慣（不含該筆本身，看類推）修好 \(withHabits)")
+    print("實際使用（含該筆本身）：修好 \(inUse) 筆；以發生次數算 \(inUseCount)／\(total)")
+
+    // 放進常用詞裡：單獨一個字沒修好的打錯，放進含那個音的常用兩字詞（每筆最多 5 個詞）再打一次。
+    // 打字時打錯多半夾在句子裡，旁邊的字能佐證，所以這個數字比單獨一個字更接近實際感受。
+    var wordsByReading: [String: [Lexicon.Entry]] = [:]
+    for (reading, entries) in segmenter.lexicon.entries {
+        let parts = reading.split(separator: "-")
+        guard parts.count == 2, let entry = entries.first, entry.score > -5.5 else { continue }
+        for part in Set(parts) { wordsByReading[String(part), default: []].append(entry) }
+    }
+    var inWords = 0, inWordsFixed = 0
+    for (mistyped, intended) in typos.sorted(by: { $0.key < $1.key }) {
+        guard let target = intended.max(by: { $0.value < $1.value })?.key,
+              actualSegmenter.segment(mistyped).map(\.text).joined() != segmenter.segment(target).map(\.text).joined(),
+              let reading = Dachen.reading(of: target) else { continue }
+        let words = (wordsByReading[reading] ?? []).sorted { ($0.score, $0.text) > ($1.score, $1.text) }.prefix(5)
+        for word in words {
+            guard let typed = evaluation.type(word.text), segmenter.segment(typed.keys).map(\.text).joined() == word.text else { continue }
+            let keys: String
+            if typed.keys.hasPrefix(target) { keys = mistyped + typed.keys.dropFirst(target.count) }
+            else if typed.keys.hasSuffix(target) { keys = typed.keys.dropLast(target.count) + mistyped }
+            else { continue }
+            let actual = actualSegmenter.segment(keys).map(\.text).joined()
+            inWords += 1
+            if actual == word.text { inWordsFixed += 1 } else if verbose { print("詞裡 \(keys) → 想打 \(word.text)，實際「\(actual)」") }
+        }
+    }
+    print("放進常用詞裡（單字沒修好的那些）：\(inWordsFixed)／\(inWords)")
 
     // 反方向：正確的輸入套上個人紀錄後，不可以被改掉。詞庫常用詞與評測句子各打一次比較。
     var personal = segmenter
