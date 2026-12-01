@@ -41,9 +41,61 @@ public final class UserTypos: @unchecked Sendable {
     /// 最多記這麼多種打錯的按鍵；超過時丟掉最少發生的。
     public static let maximumEntries = 2000
 
+    /// 每一次更正發生的時間，一行一筆（`秒數<Tab>打錯<Tab>想打`），放在 `typos.json` 旁邊的 `typos-log.tsv`。
+    /// 轉換不讀它，只給 `wolf typos` 回頭看「最近幾天錯了什麼」。只存在本機。
+    private let logURL: URL?
+    private let logQueue = DispatchQueue(label: "tw.foso.WolfZhuyin.typo-log", qos: .utility)
+    /// 時間紀錄超過這個大小，下次啟動時只留後半。
+    public static let maximumLogBytes = 512 * 1024
+
+    public struct LogEntry: Sendable, Equatable {
+        public let date: Date
+        public let mistyped: String
+        public let intended: String
+    }
+
+    /// 讀出時間紀錄（舊到新）。`fileURL` 是 `typos.json` 的位置。
+    public static func log(besides fileURL: URL) -> [LogEntry] {
+        let url = fileURL.deletingLastPathComponent().appendingPathComponent("typos-log.tsv")
+        guard let content = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        return content.split(separator: "\n").compactMap { line in
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
+            guard fields.count == 3, let seconds = TimeInterval(fields[0]) else { return nil }
+            return LogEntry(date: Date(timeIntervalSince1970: seconds), mistyped: String(fields[1]), intended: String(fields[2]))
+        }
+    }
+
+    private func appendToLog(mistyped: String, intended: String, at date: Date) {
+        guard let logURL, !mistyped.contains(where: { "\t\n".contains($0) }), !intended.contains(where: { "\t\n".contains($0) }) else { return }
+        let line = Data("\(Int(date.timeIntervalSince1970))\t\(mistyped)\t\(intended)\n".utf8)
+        logQueue.async {
+            // 寫入失敗不影響打字。
+            try? FileManager.default.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if let handle = try? FileHandle(forWritingTo: logURL) {
+                defer { try? handle.close() }
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: line)
+            } else {
+                try? line.write(to: logURL, options: .atomic)
+            }
+        }
+    }
+
+    /// 時間紀錄太大時只留後半（啟動時檢查一次）。
+    private func trimLog() {
+        guard let logURL else { return }
+        logQueue.async {
+            guard let existing = try? Data(contentsOf: logURL), existing.count > Self.maximumLogBytes,
+                  let cut = existing[(existing.count / 2)...].firstIndex(of: 0x0A) else { return }
+            try? existing[(cut + 1)...].write(to: logURL, options: .atomic)
+        }
+    }
+
     /// - Parameter fileURL: 儲存位置（JSON）；nil 表示只放在記憶體（測試用）。
     public init(fileURL: URL? = nil) {
         file = JSONFile(url: fileURL)
+        logURL = fileURL?.deletingLastPathComponent().appendingPathComponent("typos-log.tsv")
+        trimLog()
         corrections = file.load() ?? [:]
         // 初始化時 didSet 不會觸發，要自己算。
         cachedHabits = Self.habits(in: corrections)
@@ -53,6 +105,7 @@ public final class UserTypos: @unchecked Sendable {
     /// 只放在記憶體、內容直接給定（評測工具用）。
     public init(corrections: [String: [String: Int]]) {
         file = JSONFile(url: nil)
+        logURL = nil
         self.corrections = corrections
         cachedHabits = Self.habits(in: corrections)
         cachedStray = Self.strayKeys(in: corrections)
@@ -68,13 +121,25 @@ public final class UserTypos: @unchecked Sendable {
             if corrections[mistyped]?.isEmpty == true { corrections[mistyped] = nil }
         }
         file.save { [self] in lock.withLock { corrections } }
+        // 使用者刪掉的紀錄，時間紀錄裡也不留。
+        guard let logURL else { return }
+        logQueue.async {
+            guard let content = try? String(contentsOf: logURL, encoding: .utf8) else { return }
+            let suffix = "\t\(mistyped)\t\(intended)"
+            let kept = content.split(separator: "\n").filter { !$0.hasSuffix(suffix) }
+            try? Data(kept.map { $0 + "\n" }.joined().utf8).write(to: logURL, options: .atomic)
+        }
     }
 
     /// 等排定的寫入完成。
-    public func flush() { file.flush() }
+    public func flush() {
+        file.flush()
+        logQueue.sync {}
+    }
 
-    public func learn(mistyped: String, intended: String) {
+    public func learn(mistyped: String, intended: String, at date: Date = Date()) {
         guard mistyped.count <= 8, intended.count <= 8 else { return }
+        appendToLog(mistyped: mistyped, intended: intended, at: date)
         lock.withLock {
             corrections[mistyped, default: [:]][intended, default: 0] += 1
             if corrections.count > Self.maximumEntries {
@@ -93,6 +158,17 @@ public final class UserTypos: @unchecked Sendable {
             guard let best = corrections[mistyped]?.max(by: { ($0.value, $1.key) < ($1.value, $0.key) }),
                   best.value >= minimum else { return nil }
             return best.key
+        }
+    }
+
+    /// 這串按鍵是不是使用者更正過至少 `minimumCount` 次的「順序顛倒」（9y4 → y94）。
+    /// 按鍵一個都沒少、又重複更正過，證據夠強：就算開頭那個數字或符號鍵本來可以原樣輸出（9字），也當成打錯。
+    /// 至少要有一個字母鍵，全是數字的（823）仍然當數字。
+    public func isConfirmedReorder(_ mistyped: String) -> Bool {
+        guard mistyped.contains(where: \.isLetter) else { return false }
+        return lock.withLock {
+            guard let best = corrections[mistyped]?.max(by: { ($0.value, $1.key) < ($1.value, $0.key) }) else { return false }
+            return best.value >= Self.minimumCount && best.key.sorted() == mistyped.sorted()
         }
     }
 

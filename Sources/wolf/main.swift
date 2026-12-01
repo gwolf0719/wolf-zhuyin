@@ -10,12 +10,13 @@ let usage = """
   wolf stability <檔案>... 列出打字途中中英被改判的句子
   wolf personal [-v]    用本機的學習紀錄評測（打錯還原率、常用詞組轉換）
   wolf ptype <按鍵>...  和 type 一樣，但套上本機學習紀錄（輸入法實際的結果），並列出 ↓ 前三個候選
+  wolf typos [天數]     列出最近幾天（預設 2）更正過的打錯，以及現在套上本機紀錄會打出什麼
   wolf bench <檔案>...  一鍵一鍵打評測句，量每一鍵轉換要多久（接上本機學習紀錄，只讀不寫）
 詞庫路徑預設 Data/mcbopomofo/data.txt，可用環境變數 WOLF_LEXICON 覆蓋。
 """
 
 let arguments = Array(CommandLine.arguments.dropFirst())
-guard arguments.count >= 2 || arguments.first == "personal" || arguments.first == "predictions" else {
+guard arguments.count >= 2 || arguments.first == "personal" || arguments.first == "predictions" || arguments.first == "typos" else {
     print(usage)
     exit(2)
 }
@@ -217,6 +218,31 @@ case "ptype":
         let top = personal.candidates(keys).prefix(3).map(\.text).joined(separator: " ")
         print("\(keys) → \(text)　↓ \(top)")
     }
+
+case "typos":
+    // 最近幾天更正過的打錯（時間紀錄從 2026-12-01 起才有），以及現在會不會被修好。紀錄只讀。
+    let days = arguments.dropFirst().first.flatMap(Double.init) ?? 2
+    let directory = ProcessInfo.processInfo.environment["WOLF_DATA"].map { URL(fileURLWithPath: $0) }
+        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/WolfZhuyin")
+    let recent = UserTypos.log(besides: directory.appendingPathComponent("typos.json"))
+        .filter { $0.date > Date().addingTimeInterval(-days * 86400) }
+    let personal = personalSegmenter()
+    var groups: [String: (count: Int, last: Date)] = [:]
+    for entry in recent {
+        let key = entry.mistyped + "\t" + entry.intended
+        groups[key] = ((groups[key]?.count ?? 0) + 1, entry.date)
+    }
+    let formatter = DateFormatter()
+    formatter.dateFormat = "MM-dd HH:mm"
+    var fixed = 0
+    for (key, value) in groups.sorted(by: { ($0.value.count, $0.value.last) > ($1.value.count, $1.value.last) }) {
+        let parts = key.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+        let wanted = segmenter.segment(parts[1]).map(\.text).joined()
+        let now = personal.segment(parts[0]).map(\.text).joined()
+        if now == wanted { fixed += 1 }
+        print("\(now == wanted ? "✓" : "✗") \(value.count) 次　\(parts[0]) → 想打 \(wanted)（\(parts[1])），現在打出「\(now)」　最後 \(formatter.string(from: value.last))")
+    }
+    print("最近 \(days.formatted()) 天更正 \(recent.count) 次、\(groups.count) 種，其中現在已會修好 \(fixed) 種")
 
 case "bench":
     // 量打字反應速度：每打一鍵，外殼都要重新轉換整段組字區。學習紀錄只讀，不會寫回。

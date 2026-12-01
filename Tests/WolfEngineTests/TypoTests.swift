@@ -164,6 +164,22 @@ func typoKindClassification(mistyped: String, intended: String, kind: UserTypos.
     for code in ["x86", "v3", "k8s", "e2e", "h2o"] { #expect(personal.segment(code).map(\.text).joined() == code) }
 }
 
+/// 重複更正過的順序顛倒，開頭是數字或符號鍵時也修（2026-12-01：9y4 更正 8 次，句首仍出「9字」）。
+@Test func confirmedReorderCoversLeadingDigitOrSymbol() {
+    var personal = segmenter
+    personal.typos = UserTypos(corrections: ["9y4": ["y94": 2], "/t6": ["t/6": 2], "823": ["283": 2]])
+    func text(_ keys: String) -> String { personal.segment(keys).map(\.text).joined() }
+    #expect(text("9y4") == "在")
+    #expect(text("/t6") == "成")
+    #expect(text("/t6ej/ ") == "成功")
+    // 全是數字的仍是數字；緊接在數字後面的不修。
+    #expect(text("823") == "823")
+    #expect(!text("129y4").contains("在"))
+    // 只更正過一次的不算：9 照打。
+    personal.typos = UserTypos(corrections: ["9y4": ["y94": 1]])
+    #expect(text("9y4").hasPrefix("9"))
+}
+
 /// 帶數字聲調的打錯更正一次就記住；空白當一聲的要兩次。
 @Test func personalTypoThresholdDependsOnTone() {
     let typos = UserTypos(corrections: ["s3u": ["su3": 1], "ur, ": ["ru, ": 1]])
@@ -330,4 +346,33 @@ func trailingToneBeforeFinalIsSwapped(typed: String, expected: String, raw: Stri
     for keys in ["ek4", "u ek4", "ek4g4"] {
         #expect(personal.candidates(keys).first?.text.last == personal.segment(keys).map(\.text).joined().last)
     }
+}
+
+/// 每次更正都記下時間，之後才查得出「最近幾天錯了什麼」；紀錄有上限。
+@Test func correctionsAreLoggedWithTime() {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("wolf-test-\(UUID().uuidString)/typos.json")
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    let typos = UserTypos(fileURL: url)
+    typos.learn(mistyped: "9y4", intended: "y94", at: Date(timeIntervalSince1970: 1000))
+    typos.learn(mistyped: "uv ", intended: "vu ", at: Date(timeIntervalSince1970: 2000))
+    typos.flush()
+    #expect(UserTypos.log(besides: url) == [
+        .init(date: Date(timeIntervalSince1970: 1000), mistyped: "9y4", intended: "y94"),
+        .init(date: Date(timeIntervalSince1970: 2000), mistyped: "uv ", intended: "vu "),
+    ])
+    // 超過上限：下次啟動只留後半，最新的還在，新的更正照樣接在後面。
+    let logURL = url.deletingLastPathComponent().appendingPathComponent("typos-log.tsv")
+    let line = "5\ts3u\tsu3\n"
+    try? Data((String(repeating: line, count: UserTypos.maximumLogBytes / line.utf8.count + 10) + "9\tke6\tek6\n").utf8).write(to: logURL)
+    let reopened = UserTypos(fileURL: url)
+    reopened.learn(mistyped: "uv84", intended: "vu84", at: Date(timeIntervalSince1970: 10))
+    reopened.flush()
+    let log = UserTypos.log(besides: url)
+    #expect(((try? Data(contentsOf: logURL).count) ?? 0) < UserTypos.maximumLogBytes * 2 / 3)
+    #expect(log.suffix(2).map(\.mistyped) == ["ke6", "uv84"])
+    #expect(log.first?.mistyped == "s3u")
+    // 使用者刪掉一筆打錯，時間紀錄裡也跟著刪。
+    reopened.remove(mistyped: "s3u", intended: "su3")
+    reopened.flush()
+    #expect(UserTypos.log(besides: url).map(\.mistyped) == ["ke6", "uv84"])
 }

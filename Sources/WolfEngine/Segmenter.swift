@@ -762,6 +762,10 @@ public struct Segmenter: Sendable {
         // 轉出來是單獨的注音符號（e␠ → ㄍ）也算：詞庫收了這些符號，但幾乎都是打錯（;e␠ 是 e;␠ 按反了）。
         let unexplained = Set(path.filter { edge in
             if edge.reading != nil, UserHistory.hasBopomofo(edge.text) { return true }
+            // 原樣輸出的數字或符號鍵，但它開頭的那幾個鍵是使用者重複更正過的順序顛倒（9y4 想打「在」，不是「9字」）。
+            if edge.isRawKey || edge.punctuation != nil, let typos, (2...5).contains(where: { length in
+                edge.start + length <= keys.count && typos.isConfirmedReorder(String(keys[edge.start..<edge.start + length]))
+            }) { return true }
             guard edge.isRawKey else { return false }
             let key = keys[edge.start]
             return key.isASCIILetter || ("3467".contains(key) && edge.start > 0 && keys[edge.start - 1].isASCIILetter)
