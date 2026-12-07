@@ -132,7 +132,7 @@ case "personal":
     var actualSegmenter = segmenter
     actualSegmenter.typos = UserTypos(corrections: typos)
     for (mistyped, intended) in typos.sorted(by: { $0.key < $1.key }) {
-        guard let target = intended.max(by: { $0.value < $1.value })?.key else { continue }
+        guard let target = intended.max(by: { ($0.value, $1.key) < ($1.value, $0.key) })?.key else { continue }
         let expected = segmenter.segment(target).map(\.text).joined()
         // 一般規則：不給個人紀錄。
         let plain = segmenter.segment(mistyped).map(\.text).joined()
@@ -164,7 +164,7 @@ case "personal":
     }
     var inWords = 0, inWordsFixed = 0
     for (mistyped, intended) in typos.sorted(by: { $0.key < $1.key }) {
-        guard let target = intended.max(by: { $0.value < $1.value })?.key,
+        guard let target = intended.max(by: { ($0.value, $1.key) < ($1.value, $0.key) })?.key,
               actualSegmenter.segment(mistyped).map(\.text).joined() != segmenter.segment(target).map(\.text).joined(),
               let reading = Dachen.reading(of: target) else { continue }
         let words = (wordsByReading[reading] ?? []).sorted { ($0.score, $0.text) > ($1.score, $1.text) }.prefix(5)
@@ -248,8 +248,21 @@ case "stability":
 case "ptype":
     // 和 type 一樣，但套上這台電腦的學習紀錄（輸入法實際用的），並列出 ↓ 的前幾個候選。紀錄只讀。
     let personal = personalSegmenter()
+    // 送出的結果要走和輸入法一樣的 Composer（送出時會補聲調：我su → 我你），不能只看轉換。
+    // Composer 送出時會寫用詞紀錄，所以接到暫存目錄裡的紀錄複本。
+    let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("wolf-ptype-\(ProcessInfo.processInfo.processIdentifier)")
+    try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: scratch) }
+    for name in ["user-phrases.json", "history.json"] {
+        try? FileManager.default.copyItem(at: personalDirectory().appendingPathComponent(name), to: scratch.appendingPathComponent(name))
+    }
+    var typing = personal
+    typing.userPhrases = UserPhrases(fileURL: scratch.appendingPathComponent("user-phrases.json"))
+    typing.history = UserHistory(fileURL: scratch.appendingPathComponent("history.json"))
     for keys in arguments.dropFirst() {
-        let text = personal.segment(keys, showPending: true).map(\.text).joined() + "／送出 " + personal.segment(keys).map(\.text).joined()
+        var composer = Composer(segmenter: typing)
+        let committed = (keys.map { composer.handle(.character($0)).commit } + [composer.handle(.enter).commit]).compactMap { $0 }.joined()
+        let text = personal.segment(keys, showPending: true).map(\.text).joined() + "／送出 " + committed
         let top = personal.candidates(keys).prefix(3).map(\.text).joined(separator: " ")
         print("\(keys) → \(text)　↓ \(top)")
     }
@@ -313,9 +326,13 @@ default:
 }
 
 /// 套上這台電腦學習紀錄的轉換器（只讀，不會寫回）。WOLF_DATA 可指定別的資料夾。
-@MainActor func personalSegmenter() -> Segmenter {
-    let directory = ProcessInfo.processInfo.environment["WOLF_DATA"].map { URL(fileURLWithPath: $0) }
+func personalDirectory() -> URL {
+    ProcessInfo.processInfo.environment["WOLF_DATA"].map { URL(fileURLWithPath: $0) }
         ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/WolfZhuyin")
+}
+
+@MainActor func personalSegmenter() -> Segmenter {
+    let directory = personalDirectory()
     var personal = segmenter
     personal.userPhrases = UserPhrases(fileURL: directory.appendingPathComponent("user-phrases.json"))
     personal.history = UserHistory(fileURL: directory.appendingPathComponent("history.json"))

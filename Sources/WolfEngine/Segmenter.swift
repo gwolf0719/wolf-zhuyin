@@ -792,7 +792,12 @@ public struct Segmenter: Sendable {
         let personalRaw: Set<Int> = typos.map { typos in
             Set(path.filter { edge in
                 (edge.isRawKey || edge.punctuation != nil) && !keys[edge.start].isASCIILetter && (2...5).contains { length in
-                    edge.start + length <= keys.count && typos.mayCoverRawKeys(String(keys[edge.start..<edge.start + length]))
+                    let end = edge.start + length
+                    guard end <= keys.count, typos.mayCoverRawKeys(String(keys[edge.start..<end])) else { return false }
+                    // 全是數字、後面又接數字或單位（有40個、第13號）時是在打數字。
+                    guard keys[edge.start..<end].allSatisfy(\.isASCIIDigit) else { return true }
+                    return !(end < keys.count && keys[end].isASCIIDigit)
+                        && !path.contains { $0.start == end && $0.text.first.map(Self.numberUnits.contains) == true }
                 }
             }.map(\.start))
         } ?? []
@@ -1229,6 +1234,10 @@ extension Segmenter {
                   hasLetterSymbol(range) else { continue }
             // 只拿掉字母鍵：數字鍵可能是真的數字（3個、4點）；使用者自己常誤觸的鍵（數字、空白）例外。
             for index in range.dropLast() where keys[index].isLetter || strayKeys.contains(keys[index]) {
+                // 從這個鍵到結尾本身就是打對的一個字（ekg4 的 g4＝是），前面又是沒打聲調的注音（ek）：
+                // 是漏了聲調接著打下一個字（這個是），不是多按一鍵，否則後面那個字會被吃掉。
+                if index - start >= 2, Dachen.symbols(for: keys[start..<index]) != nil,
+                   let rest = Dachen.syllable(in: keys, from: index), rest.end == range.upperBound { continue }
                 var trimmed = Array(keys[range])
                 trimmed.remove(at: index - start)
                 guard let syllable = Dachen.syllable(in: trimmed, from: 0), syllable.end == trimmed.count else { continue }

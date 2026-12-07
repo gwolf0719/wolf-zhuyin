@@ -392,9 +392,43 @@ func trailingToneBeforeFinalIsSwapped(typed: String, expected: String, raw: Stri
     #expect(text("5k") == "5k")
     // 不成詞的數字仍是數字。
     #expect(text("2u4014cl4").contains("014"))
-    // 按鍵會變少的（多按的 1）和兩個鍵的純數字（13）不蓋掉數字。
+    // 按鍵會變少的（多按的 1）和後面接單位的純數字（13個）不蓋掉數字。
     #expect(text("1w965j/ ") == "1台中")
     #expect(text("2u413ek7").contains("13"))
     // 英文與代號不受影響。
     for code in ["git status", "npm run", "x86", "v3"] { #expect(text(code) == code) }
+}
+
+/// 2026-12-08 一週的打錯紀錄：兩個鍵的純數字（28 想打「大」）重複更正過、成詞就修；
+/// 同一個鍵連按兩次（55k4 想打「這」）成詞就修；漏聲調接著打下一個字時，下一個字不可以被當成多按的鍵吃掉。
+@Test func repeatedDigitPairsAndDoubledKeysApplyWhenTheyFormAWord() {
+    var personal = segmenter
+    personal.typos = UserTypos(corrections: [
+        "28": ["284": 2], "40": ["04": 2], "24": ["2l4": 1], "55k4": ["5k4": 1], "22k7": ["2k7": 1], "1w96": ["w96": 1],
+    ])
+    func text(_ keys: String) -> String { personal.segment(keys).map(\.text).joined() }
+    #expect(text("28ru8 ") == "大家")
+    #expect(text("2;340g4") == "檔案是")
+    #expect(text("55k4ek7") == "這個")
+    #expect(text("22k7cj84") == "的話")
+    // 只更正過一次的兩鍵純數字照打。
+    #expect(text("24ru8 ").hasPrefix("24"))
+    // 後面接數字或單位、或不成詞時是在打數字。
+    #expect(text("ji3u.328ek7") == "我有28個")
+    #expect(text("ji3u.340ek7") == "我有40個")
+    #expect(text("g428u.4").contains("28"))
+    // 不是連按同一個鍵的多按仍然照打。
+    #expect(text("1w965j/ ") == "1台中")
+}
+
+/// 漏了聲調接著打下一個字（5k4ekg4 想打「這個是」）：g4 本身是打對的字，不可以當成 ek4 多按了 g 而吃掉「是」。
+@Test func missingToneDoesNotSwallowTheNextSyllable() {
+    var personal = segmenter
+    personal.typos = UserTypos(corrections: ["urup4": ["rup4": 3], "ekg": ["ek7": 3], "22k7": ["2k7": 3]])
+    func text(_ keys: String) -> String { personal.segment(keys).map(\.text).joined() }
+    #expect(text("5k4ekg4") == "這個是")
+    #expect(text("u ekg4") == "一個是")
+    #expect(segmenter.segment("5k4ekg4").map(\.text).joined() == "這個是")
+    // 真的多按一鍵的仍然修。
+    #expect(text("urup4") == "進")
 }

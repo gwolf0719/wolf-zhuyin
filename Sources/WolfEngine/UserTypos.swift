@@ -167,12 +167,18 @@ public final class UserTypos: @unchecked Sendable {
     }
 
     /// 這串更正過的打錯成詞時，可不可以蓋掉本來能原樣輸出的數字或符號鍵（主014 → 主辦、馬;g4 → 馬上）。
-    /// 按鍵不能變少：多按的 1、2（1台中）可能是真的數字，只放 ↓。全是數字的至少要三個鍵（24、13 是數字）。
+    /// 按鍵不能變少：多按的 1、2（1台中）可能是真的數字，只放 ↓；例外是同一個鍵連按兩次（55k4 想打「這」）。
+    /// 全是數字的兩個鍵（24、13 多半是數字）要更正過至少 `minimumCount` 次才算（28家 → 大家）。
     public func mayCoverRawKeys(_ mistyped: String) -> Bool {
-        guard mistyped.contains(where: { !$0.isNumber }) || mistyped.count >= 3 else { return false }
-        return lock.withLock {
+        lock.withLock {
             guard let best = corrections[mistyped]?.max(by: { ($0.value, $1.key) < ($1.value, $0.key) }) else { return false }
-            return best.key.count >= mistyped.count
+            let keys = Array(mistyped)
+            if best.key.count == keys.count - 1,
+               keys.indices.dropFirst().contains(where: { keys[$0] == keys[$0 - 1] && String(keys[..<$0] + keys[($0 + 1)...]) == best.key }) {
+                return true
+            }
+            guard best.key.count >= keys.count else { return false }
+            return keys.contains(where: { !$0.isNumber }) || keys.count >= 3 || best.value >= Self.minimumCount
         }
     }
 
