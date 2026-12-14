@@ -325,9 +325,15 @@ private var debugLogURL: URL? {
 func debugLog(_ message: String) {
     guard let url = debugLogURL, let data = "\(Date()) \(message)\n".data(using: .utf8) else { return }
     if let handle = try? FileHandle(forWritingTo: url) {
-        handle.seekToEndOfFile()
+        let size = handle.seekToEndOfFile()
         handle.write(data)
         try? handle.close()
+        // 開著不關會一直長（2026-12-14 已 35 MB）：超過 5 MB 就換檔，只留上一份。
+        if size > 5_000_000 {
+            let previous = url.deletingPathExtension().appendingPathExtension("previous.log")
+            try? FileManager.default.removeItem(at: previous)
+            try? FileManager.default.moveItem(at: url, to: previous)
+        }
     } else {
         try? data.write(to: url)
     }

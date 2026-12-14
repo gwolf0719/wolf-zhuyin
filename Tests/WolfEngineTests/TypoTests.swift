@@ -432,3 +432,23 @@ func trailingToneBeforeFinalIsSwapped(typed: String, expected: String, raw: Stri
     // 真的多按一鍵的仍然修。
     #expect(text("urup4") == "進")
 }
+
+/// 只更正過一次的打錯，照打時「沒有落單的字母鍵」也要能成詞就修（2026-12-14，本機紀錄放進常用詞 941 → 1026／1243）：
+/// 開頭剛好是很短的英文字（a9␠ 想打「拍」，照打是「a哀」）、或開頭是打對的字後面多一個落單的鍵（2u33 想打「點」，照打是「底3」）。
+/// 不成詞、或沒有更正過的照打。
+@Test func personalTypoBehindValidReadingIsFixedInsideWord() {
+    var personal = segmenter
+    personal.typos = UserTypos(corrections: ["a9 ": ["q9 ": 1], "us04": ["su04": 1], "2u33": ["2u03": 1]])
+    func typed(_ keys: String) -> String { personal.segment(keys).map(\.text).joined() }
+    #expect(typed("a9 gk4") == "拍攝")
+    #expect(typed("ej0 us04") == "觀念")
+    #expect(typed("u 2u33") == "一點")
+    // 單獨打、不成詞：照打。
+    #expect(typed("2u33") == "底3")
+    #expect(typed("us04") == text("us04"))
+    // 真的英文不受影響。
+    #expect(typed("a cup") == "a cup")
+    #expect(typed("ji3m/4us") == text("ji3m/4us"))
+    // 沒有更正紀錄的人不變。
+    #expect(text("a9 gk4") != "拍攝")
+}

@@ -789,10 +789,21 @@ public struct Segmenter: Sendable {
                 && !path.contains { $0.start == edge.end && $0.text.first.map(Self.numberUnits.contains) == true }
         }.map(\.start))
         // 原樣輸出的數字或符號鍵，但從它開始的幾個鍵是使用者更正過的打錯：成詞的個人修正可以蓋它（主014 → 主辦）。
+        let rawStarts = Set(path.filter { $0.isRawKey || $0.punctuation != nil }.map(\.start))
         let personalRaw: Set<Int> = typos.map { typos in
             Set(path.filter { edge in
-                (edge.isRawKey || edge.punctuation != nil) && !keys[edge.start].isASCIILetter && (2...5).contains { length in
+                // 開頭剛好是很短的英文字（a、us、jig）也一樣：a9␠ 想打「拍」，照打是「a哀」，沒有落單的鍵，
+                // 所以不會進修正流程。更正過的那串按鍵要比英文字長（連到後面的鍵），才是在打注音。
+                let isShortEnglish = edge.language == .english && !edge.isRawKey && edge.end - edge.start <= 3
+                // 開頭是打對的中文字、後面多出一個落單的鍵也一樣（2u33 想打「點」，照打是「底3」）：
+                // 更正過的那串按鍵要蓋到那個落單的鍵。
+                let isChinese = edge.reading != nil && edge.punctuation == nil
+                let isRaw = (edge.isRawKey || edge.punctuation != nil) && !keys[edge.start].isASCIILetter
+                guard isShortEnglish || isChinese || isRaw else { return false }
+                return (2...5).contains { length in
                     let end = edge.start + length
+                    guard !isShortEnglish || end > edge.end else { return false }
+                    guard !isChinese || (end > edge.end && end <= keys.count && (edge.end..<end).contains(where: rawStarts.contains)) else { return false }
                     guard end <= keys.count, typos.mayCoverRawKeys(String(keys[edge.start..<end])) else { return false }
                     // 全是數字、後面又接數字或單位（有40個、第13號）時是在打數字。
                     guard keys[edge.start..<end].allSatisfy(\.isASCIIDigit) else { return true }
