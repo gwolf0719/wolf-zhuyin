@@ -1167,6 +1167,14 @@ func typoSimilarity(mistyped: String, intended: String, expected: Bool) {
     #expect(sent.handled)
     #expect(sent.commit == "你好")
 
+    // 從選字窗選的注音符號不是照打的英文：Enter 留在輸入法裡確認，不交給 app（端對端測試 2026-12-12 才發現多一個換行）。
+    var symbols = Composer(segmenter: segmenter)
+    for key in [Composer.Key.character("s"), .character("u"), .character("3"), .down, .character("9")] { _ = symbols.handle(key) }
+    #expect(symbols.plainEnglishText == nil)
+    let confirmed = symbols.handle(.enter)
+    #expect(confirmed.handled)
+    #expect(confirmed.commit == "ㄋㄧˇ")
+
     // 設定關掉就是原本的行為。
     var off = Composer(segmenter: segmenter)
     off.englishPassThroughEnabled = false

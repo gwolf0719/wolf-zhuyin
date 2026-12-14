@@ -273,7 +273,8 @@ final class WolfInputController: IMKInputController {
         let whole = NSRange(location: 0, length: text.length)
         text.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: whole)
         text.addAttribute(.markedClauseSegment, value: 0, range: whole)
-        guard !result.focus.isEmpty else { return text }
+        // 游標在結尾（正常打字）不標：系統會把標成焦點的那一段回報成選取範圍，最後一個字就一直是「被選取」。
+        guard result.cursor < result.marked.count, !result.focus.isEmpty else { return text }
         let start = String(result.marked.prefix(result.focus.lowerBound)).utf16.count
         let end = String(result.marked.prefix(result.focus.upperBound)).utf16.count
         let focus = NSRange(location: start, length: end - start)

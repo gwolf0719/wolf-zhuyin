@@ -126,7 +126,9 @@ public struct Composer: Sendable {
 
     /// 組字區目前整串都是照打的英文、數字（游標在結尾、沒開選字窗）才有值；其他情況是 nil。
     public var plainEnglishText: String? {
-        guard englishPassThroughEnabled, !keys.isEmpty, cursor == keys.count, panel == nil else { return nil }
+        // 從選字窗選的注音符號（ㄋㄧˇ）也是「畫面和按鍵一樣」，但那是選字、不是照打的英文：
+        // Enter 要留在輸入法裡當確認，不能交給 app（聊天視窗會直接送出訊息）。
+        guard englishPassThroughEnabled, !keys.isEmpty, cursor == keys.count, panel == nil, keys.allSatisfy(\.isASCII) else { return nil }
         let typed = String(keys)
         return segmenter.layout(typed, afterChinese: afterChinese).text == typed ? typed : nil
     }

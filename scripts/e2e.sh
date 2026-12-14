@@ -40,12 +40,14 @@ run 'su3cl3?ji3' '你好？我'
 run 'su3cl3{enter}{delete}{delete}{enter}' '你'
 run 'ji3y94ru8 {enter}{delete}{left}{down}2{enter}' '我再家'
 # ↑ 直接跳到沒把握的字並開選字窗。
-run 'ji3y94ru8 {up}2{enter}' '我再家'
+# 「在家」是詞，裡面的「在」不算沒把握，所以用後面接別的字的句子（和 ComposerTests 同一句）。
+run 'ji3y94vu3cj0 {up}2{enter}' '我再喜歡'
 # 選取文字後按 \：列出成對的標點，選一個把文字包起來；Esc 取消時原文不變。
 run 'su3cl3{enter}{selectall}\1' '「你好」'
 run 'su3cl3{enter}{selectall}\{esc}' '你好'
 run 'su3cl3{enter}{enter}ji3{enter}{selectall}\1' $'「你好\n我」'
-run 'hello, world{enter}' 'hello, world'
+# 純英文：文字寫進去，Enter 交給 app（文字框裡就是換行；表單則是送出）。
+run 'hello, world{enter}' $'hello, world\n'
 run 'su3cl' '你ㄏㄠ'
 run 'y94{down}1' '在'
 run 'y94{down}1{down}1' '在'
