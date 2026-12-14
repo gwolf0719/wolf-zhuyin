@@ -14,7 +14,8 @@
   <a href="#安裝">安裝</a> ·
   <a href="#操作">操作</a> ·
   <a href="#設定">設定</a> ·
-  <a href="#開發">開發</a>
+  <a href="#開發">開發</a> ·
+  <a href="README.en.md">English</a>
 </p>
 
 ---
