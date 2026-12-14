@@ -452,3 +452,20 @@ func trailingToneBeforeFinalIsSwapped(typed: String, expected: String, raw: Stri
     // 沒有更正紀錄的人不變。
     #expect(text("a9 gk4") != "拍攝")
 }
+
+/// 開頭多按一個數字（12.␠ 想打「都」）：重複更正過、和旁邊的字成詞、前面不是照打的數字才修（使用者 2026-12-14 決定）。
+@Test func repeatedLeadingExtraDigitIsFixedInsideWord() {
+    var personal = segmenter
+    personal.typos = UserTypos(corrections: ["12. ": ["2. ": 2], "12k7": ["2k7": 1]])
+    func typed(_ keys: String) -> String { personal.segment(keys).map(\.text).joined() }
+    #expect(typed("12. g4") == "都是")
+    // 前一個字的聲調鍵也是數字鍵，不算「前面是數字」。
+    #expect(typed("vul312. g4") == "小都是")
+    // 不成詞、前面是照打的數字：是在打數字。
+    #expect(typed("12. ") == "1都")
+    #expect(typed("112. g4") == "11都是")
+    // 只更正過一次的不算。
+    #expect(typed("12k7cj84") == "1的話")
+    // 沒有紀錄的人不變。
+    #expect(text("12. g4") == "1都是")
+}

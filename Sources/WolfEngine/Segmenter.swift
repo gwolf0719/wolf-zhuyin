@@ -805,6 +805,10 @@ public struct Segmenter: Sendable {
                     guard !isShortEnglish || end > edge.end else { return false }
                     guard !isChinese || (end > edge.end && end <= keys.count && (edge.end..<end).contains(where: rawStarts.contains)) else { return false }
                     guard end <= keys.count, typos.mayCoverRawKeys(String(keys[edge.start..<end])) else { return false }
+                    // 開頭多按的數字：前面緊接著照打的數字時是在打數字（112.␠ 的 1），不修。
+                    // 要看前一個鍵是不是「原樣輸出」的數字；前一個字的聲調鍵也是數字鍵（得 2k6 的 6），那不算。
+                    if typos.dropsLeadingDigit(String(keys[edge.start..<end])), edge.start > 0,
+                       keys[edge.start - 1].isASCIIDigit, rawStarts.contains(edge.start - 1) { return false }
                     // 全是數字、後面又接數字或單位（有40個、第13號）時是在打數字。
                     guard keys[edge.start..<end].allSatisfy(\.isASCIIDigit) else { return true }
                     return !(end < keys.count && keys[end].isASCIIDigit)

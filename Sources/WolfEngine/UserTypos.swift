@@ -167,7 +167,8 @@ public final class UserTypos: @unchecked Sendable {
     }
 
     /// 這串更正過的打錯成詞時，可不可以蓋掉本來能原樣輸出的數字或符號鍵（主014 → 主辦、馬;g4 → 馬上）。
-    /// 按鍵不能變少：多按的 1、2（1台中）可能是真的數字，只放 ↓；例外是同一個鍵連按兩次（55k4 想打「這」）。
+    /// 按鍵變少的只有兩種可以：同一個鍵連按兩次（55k4 想打「這」）、開頭多按一個數字而且重複更正過（12.␠ 想打「都」）。
+    /// 只更正過一次的開頭數字（1台中）可能是真的數字，只放 ↓。
     /// 全是數字的兩個鍵（24、13 多半是數字）要更正過至少 `minimumCount` 次才算（28家 → 大家）。
     public func mayCoverRawKeys(_ mistyped: String) -> Bool {
         lock.withLock {
@@ -177,8 +178,20 @@ public final class UserTypos: @unchecked Sendable {
                keys.indices.dropFirst().contains(where: { keys[$0] == keys[$0 - 1] && String(keys[..<$0] + keys[($0 + 1)...]) == best.key }) {
                 return true
             }
+            // 開頭多按一個數字（12.␠ 想打「都」）：重複更正過才算（使用者 2026-12-14 決定自動修）。
+            if best.key.count == keys.count - 1, keys[0].isNumber, String(keys.dropFirst()) == best.key {
+                return best.value >= Self.minimumCount
+            }
             guard best.key.count >= keys.count else { return false }
             return keys.contains(where: { !$0.isNumber }) || keys.count >= 3 || best.value >= Self.minimumCount
+        }
+    }
+
+    /// 這串更正過的打錯是不是「開頭多按一個數字」（12.␠ → 2.␠）。這種只在前面不是數字時才修（112.␠ 的 1 是真的數字）。
+    public func dropsLeadingDigit(_ mistyped: String) -> Bool {
+        guard let first = mistyped.first, first.isNumber else { return false }
+        return lock.withLock {
+            corrections[mistyped]?.max(by: { ($0.value, $1.key) < ($1.value, $0.key) })?.key == String(mistyped.dropFirst())
         }
     }
 
