@@ -174,7 +174,7 @@ final class WolfInputController: IMKInputController {
         if result.handled {
             client.setMarkedText(
                 Self.markedText(for: result),
-                selectionRange: NSRange(location: cursorLocation, length: 0),
+                selectionRange: Self.selectionRange(for: result),
                 replacementRange: Self.noReplacement
             )
         }
@@ -209,7 +209,7 @@ final class WolfInputController: IMKInputController {
     }
 
     /// 剛送出就按退格：把那一段拉回組字區重改。只有確認得了「游標前面真的還是剛送出的文字」的 app 才做；
-    /// 確認不了（終端機等不回報內容的 app）或 app 沒照要求取代文字時，退格照常刪一個字。
+    /// 確認不了（終端機等不回報內容的 app）時，退格照常刪一個字。
     private func reopenCommitted(in client: IMKTextInput) -> Bool {
         guard let text = composer.reopenableText else { return false }
         let length = text.utf16.count
@@ -220,17 +220,13 @@ final class WolfInputController: IMKInputController {
         let cursorLocation = String(result.marked.prefix(result.cursor)).utf16.count
         client.setMarkedText(
             Self.markedText(for: result),
-            selectionRange: NSRange(location: cursorLocation, length: 0),
+            selectionRange: Self.selectionRange(for: result),
             replacementRange: range
         )
-        // app 沒有照 replacementRange 取代（組字區接在原文後面，變成兩份）：收回組字區，當作沒發生。
-        let marked = client.markedRange()
-        guard marked.location == range.location else {
-            debugLog("reopen：app 沒有取代原文，取消")
-            _ = composer.handle(.escape)
-            client.setMarkedText("", selectionRange: NSRange(location: 0, length: 0), replacementRange: Self.noReplacement)
-            return false
-        }
+        // 這裡不能讀 markedRange 來確認 app 有沒有照做：按鍵還沒處理完之前，系統回報的仍是舊狀態，
+        // 永遠對不上。2026-11-12 起靠它判斷，結果每次都當成失敗、把剛拉回的整段清空——
+        // WebKit 與原生文字框整段消失（使用者 2026-12-12 回報），Chrome 類則只是拉不回來。
+        // 實測 NSTextView、WebKit、Chrome 都照 replacementRange 取代。
         debugLog("reopen：已拉回組字區")
         recentCommitted = String(recentCommitted.dropLast(text.count))
         predictionExpiry?.cancel()
@@ -259,6 +255,16 @@ final class WolfInputController: IMKInputController {
         if let client = sender as? IMKTextInput, let text = composer.flush() {
             client.insertText(text, replacementRange: Self.noReplacement)
         }
+    }
+
+    /// 組字區裡要 app 標出來的範圍。游標在結尾（正常打字）時只是一個插入點；
+    /// 游標移回前面改字時，把正對著的那個字整個選起來，app 會把它反白：
+    /// 粗細底線的差別在多數 app 裡只有一兩個像素，長句裡看不出游標停在哪（使用者 2026-12-11 回報）。
+    private static func selectionRange(for result: Composer.Result) -> NSRange {
+        let cursor = String(result.marked.prefix(result.cursor)).utf16.count
+        guard result.cursor < result.marked.count, !result.focus.isEmpty else { return NSRange(location: cursor, length: 0) }
+        let start = String(result.marked.prefix(result.focus.lowerBound)).utf16.count
+        return NSRange(location: start, length: cursor - start)
     }
 
     /// 組字區的樣式：整段細底線，游標正對著的那個字用粗底線，一眼看得出現在改的是哪個字。

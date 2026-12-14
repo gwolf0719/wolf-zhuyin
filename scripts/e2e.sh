@@ -4,18 +4,23 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 
 # 測試打的字不可以記進使用者的學習紀錄（2026-11-10 發現「你好」被測試記了 66 次）。
-# 測試期間關掉學習，結束時不管成功失敗都恢復原本的設定。輸入法在切換進來時會重讀設定。
+# 期望的結果也是照固定設定寫的（不自動加空白、不出預測），使用者自己開了這些就會對不上（2026-12-12）。
+# 測試期間固定這幾個設定，結束時不管成功失敗都恢復原本的值。輸入法在切換進來時會重讀設定。
 DOMAIN=tw.foso.inputmethod.WolfZhuyin
-previous_learning="$(defaults read "$DOMAIN" Learning 2>/dev/null || echo unset)"
-restore_learning() {
-    if [[ "$previous_learning" == unset ]]; then
-        defaults delete "$DOMAIN" Learning 2>/dev/null || true
-    else
-        defaults write "$DOMAIN" Learning -bool "$([[ "$previous_learning" == 1 ]] && echo true || echo false)"
-    fi
+KEYS=(Learning AutoSpace Predictions ModelPredictions)
+previous=()
+for key in "${KEYS[@]}"; do previous+=("$(defaults read "$DOMAIN" "$key" 2>/dev/null || echo unset)"); done
+restore_settings() {
+    for i in "${!KEYS[@]}"; do
+        if [[ "${previous[$i]}" == unset ]]; then
+            defaults delete "$DOMAIN" "${KEYS[$i]}" 2>/dev/null || true
+        else
+            defaults write "$DOMAIN" "${KEYS[$i]}" -bool "$([[ "${previous[$i]}" == 1 ]] && echo true || echo false)"
+        fi
+    done
 }
-trap restore_learning EXIT
-defaults write "$DOMAIN" Learning -bool false
+trap restore_settings EXIT
+for key in "${KEYS[@]}"; do defaults write "$DOMAIN" "$key" -bool false; done
 
 failed=0
 skipped=0
@@ -46,6 +51,9 @@ run 'y94{down}1' '在'
 run 'y94{down}1{down}1' '在'
 run 'su3cl3\4' '你好？'
 run 'ji3y94ru8 {left}{down}1{enter}' '我在家'
+# 游標移回前面：正對著的字被選起來（app 會反白），回到結尾就不選。
+WOLF_E2E_SELECTION='在' run 'ji3y94ru8 {left}' '我在家'
+WOLF_E2E_SELECTION='' run 'ji3y94ru8 {left}{right}' '我在家'
 run 'ji3su{enter}' '我你'
 run 'su3cl3q3w{delete}{enter}' '你好'
 run 's3ucl3{enter}' '你好'

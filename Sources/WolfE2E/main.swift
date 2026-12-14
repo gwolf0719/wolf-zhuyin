@@ -70,14 +70,15 @@ app.activate(ignoringOtherApps: true)
 
 let originalSource = TISCopyCurrentKeyboardInputSource().takeRetainedValue()
 
-// 測試途中使用者按了鍵或把焦點切走，結果就不可信。
-var interrupted = false
-NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { event in
-    interrupted = true
-    return event
-}
+// 測試途中使用者按了鍵、動了滑鼠或把焦點切走，結果就不可信。
+// 用「實體鍵盤滑鼠多久沒動」判斷：測試自己送的按鍵不經過系統事件佇列，不會算進去。
+// 以前用視窗的按鍵監看，輸入法沒處理而退回來的按鍵（例如退格）也會被當成使用者按的，
+// 於是真的失敗被報成「略過」——退格拉回清掉整段的問題就這樣藏了一個月（2026-12-12）。
+let started = Date()
+var lostFocus = false
+var interrupted: Bool { lostFocus || idleSeconds() < Date().timeIntervalSince(started) }
 NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: nil) { _ in
-    interrupted = true
+    lostFocus = true
 }
 
 func finish(_ message: String, code: Int32) -> Never {
@@ -158,6 +159,14 @@ DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 task.arguments = ["-x", capture]
                 try? task.run()
                 task.waitUntilExit()
+            }
+            // WOLF_E2E_SELECTION：文字框裡被選取（反白）的內容也要相符。游標移回前面改字時，正對著的字要被選起來。
+            if let wanted = ProcessInfo.processInfo.environment["WOLF_E2E_SELECTION"] {
+                let selected = (actual as NSString).substring(with: textView.selectedRange())
+                if selected != wanted {
+                    finish("失敗：按鍵「\(arguments[1])」期望選取「\(wanted)」，實際選取「\(selected)」", code: 1)
+                    return
+                }
             }
             if actual == expected {
                 finish("通過：按鍵「\(arguments[1])」→「\(actual)」\(marked ? "（仍在組字）" : "")", code: 0)
