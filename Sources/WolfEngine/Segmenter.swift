@@ -50,7 +50,9 @@ public struct Segmenter: Sendable {
         /// 使用者自己打過的搭配（前一個字 → 這個詞）加分：每多一倍次數加這麼多，有上限。
         /// 讓「幫我洗」這種他常打的內容不會被詞庫的「喜」蓋掉。
         public var historyBonus = 1.0
-        public var historyBonusLimit = 3.0
+        public var historyBonusLimit = 2.0
+        /// 詞裡面相鄰兩字的用量加分上限。
+        public var historyInternal = 1.0
         /// 前後字搭配分數的倍數；0 表示不看上下文。
         public var context = 1.0
         /// 同一個讀音最多拿幾個同音詞去比上下文。
@@ -200,23 +202,64 @@ public struct Segmenter: Sendable {
     static let correctionSlots = 2
     static let correctionSlot = 5
 
-    /// 使用者最近選的字詞要有多少優勢：比詞庫第一名高這麼多，而且至少有 `learnedFloor` 分，
-    /// 讓學到的新詞（詞庫裡沒有的組合）贏過拆成單字的走法。
+    /// 使用者最近選的詞要有多少優勢：比詞庫第一名高這麼多。
     private static let learnedBonus = 0.3
-    private static let learnedFloor = -3.0
+    /// 詞庫裡的同音詞至少這麼常見，才不會被只選過一次的組合蓋掉。
+    private static let commonWordScore = -5.5
+    /// 選過的詞本身也在詞庫裡，而且分數和第一名差不到這麼多：兩個都常見，用選過的。
+    private static let learnedMargin = 0.5
+
+    /// 這個讀音下，使用者選過、而且該優先採用的那個字詞；沒有就是 nil。
+    ///
+    /// 選字紀錄大多是「前一個字＋選的字」湊成的兩字組合（叫一聲的「一聲」、開新視窗的「開新」），
+    /// 只選過一次。以前一律蓋過詞庫，結果「醫生、開心、立刻、我是」全被改壞（2026-12-17，
+    /// 17129 筆正確輸入裡 258 筆）。現在同音而且常見的詞庫詞還在時，要有證據才蓋：
+    /// 0. 一小時內剛選的照用。
+    /// 1. 使用者實際送出的內容裡，哪個用得多就用哪個（至少 2 次才算數）。
+    /// 2. 沒有用量可比時，選過的詞本身也夠常見才用。
+    func learnedChoice(for reading: String) -> String? {
+        guard let latest = userPhrases?.texts(for: reading).first else { return nil }
+        guard let top = lexicon.entries[reading]?.first, top.text != latest else { return latest }
+        // 剛選的照用：正在打同一個話題，剛改過的不該馬上又被改回去。
+        if userPhrases?.isFresh(reading) == true { return latest }
+        guard reading.contains("-") else {
+            // 單字：選過一次的「再」不該讓「貓在睡覺」變成「貓再睡覺」。他實際常用詞庫那個字時，不採用。
+            let mine = history?.total(of: latest) ?? 0, theirs = history?.total(of: top.text) ?? 0
+            return theirs >= UserHistory.minimumCount && theirs > mine ? nil : latest
+        }
+        let mine = history?.usage(of: latest) ?? 0, theirs = history?.usage(of: top.text) ?? 0
+        if mine >= UserHistory.minimumCount, mine > theirs { return latest }
+        if theirs >= UserHistory.minimumCount, theirs > mine { return nil }
+        guard top.score >= Self.commonWordScore else { return latest }
+        let known = lexicon.entries[reading]?.first { $0.text == latest }?.score
+        return known.map { top.score - $0 <= Self.learnedMargin } == true ? latest : nil
+    }
 
     /// 某個讀音的所有字詞：使用者選過的在前（最近的最優先），其餘照詞庫分數。
     func entries(for reading: String) -> [Lexicon.Entry] {
         let base = lexicon.entries[reading] ?? []
-        guard let learned = userPhrases?.texts(for: reading), let latest = learned.first else { return base }
+        guard let latest = userPhrases?.texts(for: reading).first else { return base }
         let top = base.first?.score ?? -.infinity
-        // 單字只選過一次不代表以後都要它（選過「各」之後「一個、5個」全變成「一各、5各」，2026-11-27）：
-        // 排到最前面、分數和最常見的字一樣，讓前後文（一＋個）還能決定；沒有其他線索時才用選過的字。
-        // 詞（兩個字以上）選過就是要它，維持加分。
-        let isWord = reading.contains("-")
-        var result = [Lexicon.Entry(text: latest, score: isWord ? max(top + Self.learnedBonus, Self.learnedFloor) : max(top, Self.learnedFloor))]
-        result += base.filter { $0.text != latest }
-        return result
+        guard learnedChoice(for: reading) != nil || reading.contains("-") else { return base }
+        guard reading.contains("-") else {
+            // 單字只選過一次不代表以後都要它（選過「各」之後「一個、5個」全變成「一各、5各」，2026-11-27）：
+            // 排到最前面、分數和最常見的字一樣，讓前後文（一＋個）還能決定；沒有其他線索時才用選過的字。
+            return [Lexicon.Entry(text: latest, score: max(top, Self.splitScore(of: reading, in: lexicon)))] + base.filter { $0.text != latest }
+        }
+        guard learnedChoice(for: reading) != nil else {
+            // 沒被採用的仍排在第二個，選字窗裡馬上選得到。
+            guard base.count >= 1, !base.contains(where: { $0.text == latest }) else { return base }
+            return [base[0], Lexicon.Entry(text: latest, score: base[0].score - Self.learnedMargin)] + base.dropFirst()
+        }
+        // 詞庫沒有這個音的詞時，分數等於「拆成單字最好的走法」再加一點：
+        // 贏過其他單字組合，但贏不過旁邊真正的詞（便利＋的 不會變成 便＋力的）。
+        let score = base.isEmpty ? Self.splitScore(of: reading, in: lexicon) : top
+        return [Lexicon.Entry(text: latest, score: score + Self.learnedBonus)] + base.filter { $0.text != latest }
+    }
+
+    /// 這個讀音拆成一個音節一個字、各取最常見的字時的分數總和。
+    private static func splitScore(of reading: String, in lexicon: Lexicon) -> Double {
+        reading.split(separator: "-").reduce(0) { $0 + (lexicon.entries[String($1)]?.first?.score ?? -8) }
     }
 
     /// 這串按鍵轉換後，結尾若是中文字，回傳最後一個音節的讀音與那個字。
@@ -889,7 +932,9 @@ public struct Segmenter: Sendable {
                         // 讓「codex 1；␠你」贏過打得正確的「codex 幫你」（1; ＝ㄅㄤ）。
                         let isSentenceStart = state.last == CharacterContext.sentenceStart && (entry.edge == nil
                             || (entry.edge?.punctuation != nil && entry.previous.map { !$0.last.isASCII } == true))
-                        if let history, edge.reading != nil, !state.last.isASCII || isSentenceStart {
+                        // 句首只認兩個字以上的詞：句首的單字紀錄（可、那、這、的）次數都很大，
+                        // 會讓「可惜、那裡、的話」在組字區開頭被拆成「可＋習、那＋理、的＋化」。
+                        if let history, edge.reading != nil, !state.last.isASCII || (isSentenceStart && edge.text.count >= 2) {
                             // 前兩個字的紀錄比較準；前一個字的紀錄可能因為後續太多被擠掉。
                             var count = history.count(after: String(state.last), next: edge.text)
                             if !state.before.isASCII, !state.last.isASCII {
@@ -899,8 +944,22 @@ public struct Segmenter: Sendable {
                                 score += min(weights.historyBonusLimit, weights.historyBonus * log2(Double(count)))
                             }
                         }
+                        // 詞裡面每兩個相鄰的字也查他打過幾次（不管當時後面還接什麼：工作、工作室都算「工作」）。
+                        // 不查的話，拆成單字的走法每個字都能拿加分、完整的詞只拿一次，
+                        // 「全部」會輸給打過幾次的「全＋不」（2026-12-17，17129 筆正確輸入裡 123 筆）。
+                        if let history, edge.reading != nil, edge.text.count >= 2, weights.historyInternal > 0 {
+                            let characters = Array(edge.text)
+                            for index in characters.indices.dropFirst() {
+                                let count = history.usage(of: String(characters[index - 1...index]))
+                                if count >= UserHistory.minimumCount {
+                                    score += min(weights.historyInternal, weights.historyBonus * log2(Double(count)))
+                                }
+                            }
+                        }
                     } else if edge.punctuation != nil, state.language == .chinese {
                         score += contextScore(state.last, CharacterContext.sentenceEnd)
+                    } else if edge.isRawKey, edge.text.first?.isNumber == true, state.language == .chinese {
+                        score += contextScore(state.last, CharacterContext.beforeNumber)
                     }
                     var next = State(language: edge.language, last: lastCharacter(after: edge))
                     if edge.language == .chinese, edge.punctuation == nil, !next.last.isASCII {
@@ -1085,7 +1144,7 @@ public struct Segmenter: Sendable {
                        !next.isGuess || (next.ends.count >= 2 && entry.score >= weights.typoMinWordScore) {
                         // 最常見的同音詞之外，也帶上幾個分數相近的，讓上下文去挑。
                         // 使用者自己選過的詞優先，那時不再讓上下文改掉。
-                        let isLearned = next.ends.count >= 2 && userPhrases?.texts(for: next.reading).isEmpty == false
+                        let isLearned = next.ends.count >= 2 && learnedChoice(for: next.reading) != nil
                         let homophones = isLearned || weights.context == 0
                             ? [entry]
                             : entries(for: next.reading).prefix(weights.homophones).filter { entry.score - $0.score <= weights.homophoneMargin }

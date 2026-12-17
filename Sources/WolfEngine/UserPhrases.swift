@@ -35,8 +35,20 @@ public final class UserPhrases: @unchecked Sendable {
         lock.withLock { phrases[reading] ?? [] }
     }
 
-    public func learn(reading: String, text: String) {
+    /// 剛選的字詞在這段時間內一律照用（正在打同一個話題，剛改過的不該馬上又被改回去）；
+    /// 過了之後，要蓋掉詞庫裡常見的同音詞就得有實際用量佐證，見 `Segmenter.learnedChoice`。
+    public static let freshInterval: TimeInterval = 3600
+    /// 每個讀音最近一次選字的時間。只放記憶體：重開輸入法後，舊的選擇都算「不是剛選的」。
+    private var pickedAt: [String: Date] = [:]
+
+    /// 這個讀音最近選的字詞是不是剛選的。
+    public func isFresh(_ reading: String, now: Date = Date()) -> Bool {
+        lock.withLock { pickedAt[reading].map { now.timeIntervalSince($0) < Self.freshInterval } ?? false }
+    }
+
+    public func learn(reading: String, text: String, at date: Date = Date()) {
         lock.withLock {
+            pickedAt[reading] = date
             var texts = phrases[reading] ?? []
             texts.removeAll { $0 == text }
             texts.insert(text, at: 0)

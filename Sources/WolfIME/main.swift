@@ -10,6 +10,7 @@ import WolfEngine
 //   WolfZhuyin --settings   開啟設定視窗，關閉後結束程式
 //   WolfZhuyin --learned <資料夾>  用指定資料夾裡的紀錄開「學習紀錄」視窗（驗收畫面用；
 //                           真正的紀錄只能從輸入法選單開，因為要和常駐的輸入法共用記憶體裡的那一份）
+//   WolfZhuyin --panel <png>  把「游標在組字區中間」的選字窗畫成圖檔（驗收畫面用）
 //   WolfZhuyin --version    印出版本
 //   WolfZhuyin --predict <前文>  用本機模型預測接下來的內容，印出每個結果回來的時間（驗證與調提示詞用）
 //   WolfZhuyin --status     印出系統是否認得、是否已啟用
@@ -47,6 +48,42 @@ case "--learned":
     LearnedWindow.shared = viewer
     viewer.show(kind: LearnedEntry.Kind(rawValue: Int(CommandLine.arguments.dropFirst(3).first ?? "0") ?? 0) ?? .phrase)
     app.run()
+    exit(0)
+
+case "--panel":
+    // 把「游標移回組字區中間」時的選字窗畫成圖檔（驗收畫面用，不必螢幕錄製權限）。
+    guard let path = CommandLine.arguments.dropFirst(2).first else {
+        print("用法：WolfZhuyin --panel <輸出.png>")
+        exit(2)
+    }
+    _ = NSApplication.shared
+    let line = CandidatePanel.focusLine(marked: "我今天再家裡寫程式跟開會", focus: 3..<4)
+    var images: [NSBitmapImageRep] = []
+    for withCandidates in [false, true] {
+        if withCandidates {
+            CandidatePanel.shared.show(candidates: ["在", "再", "載"], highlighted: 0, focus: line, near: NSRect(x: 200, y: 400, width: 1, height: 20))
+        } else {
+            CandidatePanel.shared.show(focus: line, near: NSRect(x: 200, y: 400, width: 1, height: 20))
+        }
+        guard let view = CandidatePanel.shared.contentView, let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(1) }
+        view.cacheDisplay(in: view.bounds, to: image)
+        images.append(image)
+    }
+    let width = images.map(\.pixelsWide).max() ?? 0, height = images.reduce(0) { $0 + $1.pixelsHigh + 20 }
+    let canvas = NSImage(size: NSSize(width: width + 40, height: height + 20))
+    canvas.lockFocus()
+    NSColor.white.setFill()
+    NSRect(origin: .zero, size: canvas.size).fill()
+    var y = CGFloat(height)
+    for image in images {
+        y -= CGFloat(image.pixelsHigh)
+        image.draw(in: NSRect(x: 20, y: y, width: CGFloat(image.pixelsWide), height: CGFloat(image.pixelsHigh)))
+        y -= 20
+    }
+    canvas.unlockFocus()
+    guard let data = canvas.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:]) else { exit(1) }
+    try? data.write(to: URL(fileURLWithPath: path))
+    CandidatePanel.shared.hide()
     exit(0)
 
 case "--register":

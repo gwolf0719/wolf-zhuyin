@@ -181,15 +181,19 @@ final class WolfInputController: IMKInputController {
         predictionExpiry?.cancel()
         predictionExpiry = nil
         composerIsIdle = result.marked.isEmpty
+        // 游標移回組字區中間時，在選字窗標出現在對著哪個字（不靠 app 自己畫組字區的樣式）。
+        let focus = result.cursor < result.marked.count && !result.focus.isEmpty && !result.cyclesWithTab
+            ? CandidatePanel.focusLine(marked: result.marked, focus: result.focus) : nil
         if result.candidates.isEmpty, !result.predictions.isEmpty {
             CandidatePanel.shared.show(predictions: result.predictions, near: Self.cursorRect(in: client, at: cursorLocation))
             if result.marked.isEmpty { schedulePredictionExpiry() }
         } else if result.candidates.isEmpty {
-            CandidatePanel.shared.hide()
+            if let focus { CandidatePanel.shared.show(focus: focus, near: Self.cursorRect(in: client, at: cursorLocation)) }
+            else { CandidatePanel.shared.hide() }
         } else {
             CandidatePanel.shared.show(
                 candidates: result.candidates, highlighted: result.highlighted, cyclesWithTab: result.cyclesWithTab,
-                near: Self.cursorRect(in: client, at: cursorLocation)
+                focus: focus, near: Self.cursorRect(in: client, at: cursorLocation)
             )
         }
         lastCursorRect = Self.cursorRect(in: client, at: cursorLocation)

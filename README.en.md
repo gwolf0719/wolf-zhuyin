@@ -66,7 +66,7 @@ Requires an Apple Silicon Mac running macOS 14 or later.
 
 ### Also
 
-- **Candidate window**: `↓` lists alternatives for the word before the cursor; pick with the number keys. A picked character can be changed again, and picks are remembered per preceding character. The last entries on the first page are possible typo fixes, the keys as plain English, and the Zhuyin symbols themselves.
+- **Candidate window**: `↓` lists alternatives for the word before the cursor; pick with the number keys. A picked character can be changed again, and picks are remembered per preceding character. A fresh pick is honoured for an hour; after that it only overrides a more common homophone (開新 vs 開心) if it is the one you actually use more. When the cursor is moved back into the composition, the window shows which character it is on (some apps do not draw this themselves). The last entries on the first page are possible typo fixes, the keys as plain English, and the Zhuyin symbols themselves.
 - **`↑` jumps to the character it is least sure about**: a close call between homophones, or keys it did not recognise, without stepping there one arrow key at a time.
 - **Missing tone**: if you forget the tone, `↓` lists characters of every tone by frequency. If the last syllable after Chinese text has no tone and you press `Enter`, the most common tone is filled in (a lone run of letters or an English word is left alone).
 - **Tone pressed before the final**: `qu40` meant as 「片」 becomes 「片」, preferring a result that forms a word with the preceding character (`u/3qu40` → 「影片」), also in the middle of a sentence. If you really want the literal text, press `↓` and pick the second entry. Digits followed by digits or a unit (「是9點」「共8個」) stay as typed.
@@ -76,7 +76,7 @@ Requires an Apple Silicon Mac running macOS 14 or later.
 - **A single picked character does not override context**: picking 「各」 once does not change 「一個」 afterwards; picked words of two or more characters still take priority. The first `↓` entry is always what the composition currently shows.
 - **Prediction**: while composing, the most likely continuation is suggested; `Tab` applies it and pressing again cycles. Right after a commit, `Tab` predicts the start of the next sentence. Sources are your own typing and the dictionary.
 - **On-device model prediction (experimental, off by default)**: on macOS 26 with Apple Intelligence enabled, the built-in model can continue the sentence by meaning. The model is asked twice and a suggestion is shown only when both answers agree. Fully on device.
-- **Context-aware choice**: complete words first (明天再說), measure words after numbers (100元), sentence-final particles (go吧).
+- **Context-aware choice**: complete words first (明天再說), measure words after numbers (100元), 第 before numbers (第2次), sentence-final particles (go吧).
 - **Symbol table**: `\` opens it; the first page holds common symbols, including half-width `[` `]`. Press twice for a backslash. Symbols you use often move forward (stored locally in `symbols.json`).
 - **Wrap the selection**: select some text, press `\`, and pick a pair of brackets or quotes (「」『』（）《》【】…) to wrap it.
 - **Fix right after committing**: press Backspace immediately after a commit to pull the whole segment back into the composition.

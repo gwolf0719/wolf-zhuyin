@@ -28,6 +28,9 @@ do {
     // 調參用：WOLF_WEIGHT_chineseWord=-1、WOLF_WEIGHT_context=0 這類環境變數暫時覆蓋權重。
     let environment = ProcessInfo.processInfo.environment
     if let value = environment["WOLF_WEIGHT_chineseWord"].flatMap(Double.init) { segmenter.weights.chineseWord = value }
+    if let value = environment["WOLF_WEIGHT_historyBonus"].flatMap(Double.init) { segmenter.weights.historyBonus = value }
+    if let value = environment["WOLF_WEIGHT_historyBonusLimit"].flatMap(Double.init) { segmenter.weights.historyBonusLimit = value }
+    if let value = environment["WOLF_WEIGHT_historyInternal"].flatMap(Double.init) { segmenter.weights.historyInternal = value }
     if let value = environment["WOLF_WEIGHT_context"].flatMap(Double.init) { segmenter.weights.context = value }
 } catch {
     FileHandle.standardError.write(Data("讀不到詞庫 \(lexiconPath)：\(error.localizedDescription)\n".utf8))
@@ -50,13 +53,16 @@ case "keys":
 
 case "eval":
     var total = 0, languageCorrect = 0, textCorrect = 0, skipped = 0
+    // WOLF_PERSONAL=1：按鍵照標準打法，轉換套上本機學習紀錄，看學習有沒有把句子改壞。
+    let evaluator = ProcessInfo.processInfo.environment["WOLF_PERSONAL"] == nil
+        ? evaluation : Evaluation(segmenter: personalSegmenter())
     for path in arguments.dropFirst() {
         guard let content = try? String(contentsOfFile: path, encoding: .utf8) else {
             FileHandle.standardError.write(Data("讀不到 \(path)\n".utf8))
             exit(1)
         }
         for line in content.split(separator: "\n") where !line.hasPrefix("#") {
-            guard let outcome = evaluation.run(String(line)) else {
+            guard let outcome = evaluator.run(String(line)) else {
                 skipped += 1
                 print("略過（詞庫查不到字）：\(line)")
                 continue
@@ -205,6 +211,19 @@ case "personal":
     print("正確輸入 \(checked) 筆：套上個人紀錄後結果改變 \(changed.count) 筆")
     if verbose { changed.prefix(60).forEach { print("    " + $0) } }
 
+    // 同一批正確輸入，套上「全部」個人紀錄（選字、用詞、打錯）：原本對的被學習改錯幾筆。
+    // 選字紀錄記的是「前一個字＋選的字」，選過一次就固定，最容易把別的句子帶壞。
+    let everything = personalSegmenter()
+    var spoiled: [String] = []
+    for text in samples {
+        guard let typed = evaluation.type(text) else { continue }
+        let plain = segmenter.segment(typed.keys).map(\.text).joined()
+        let mine = everything.segment(typed.keys).map(\.text).joined()
+        if plain == text, mine != text { spoiled.append("\(text) → \(mine)") }
+    }
+    print("正確輸入 \(checked) 筆：套上全部個人紀錄後，原本對的被改錯 \(spoiled.count) 筆")
+    if verbose { spoiled.prefix(200).forEach { print("    改錯 " + $0) } }
+
     let history = UserHistory(fileURL: directory.appendingPathComponent("history.json")).all
     var phrases = 0, phrasesCorrect = 0
     for (context, followers) in history where context.count == 2 && !context.contains(where: \.isASCII) {
@@ -230,10 +249,12 @@ case "personal":
 case "stability":
     // 一鍵一鍵打評測句，列出已顯示的中文或英文後來又被改判的情況。
     var total = 0, unstable = 0
+    let evaluator = ProcessInfo.processInfo.environment["WOLF_PERSONAL"] == nil
+        ? evaluation : Evaluation(segmenter: personalSegmenter())
     for path in arguments.dropFirst() {
         guard let content = try? String(contentsOfFile: path, encoding: .utf8) else { exit(1) }
         for line in content.split(separator: "\n") where !line.hasPrefix("#") {
-            guard let result = evaluation.stability(String(line)) else { continue }
+            guard let result = evaluator.stability(String(line)) else { continue }
             total += 1
             guard !result.flips.isEmpty else { continue }
             unstable += 1

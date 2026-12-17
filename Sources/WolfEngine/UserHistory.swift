@@ -45,11 +45,40 @@ public final class UserHistory: @unchecked Sendable {
         lock.withLock { following[context]?[next] ?? 0 }
     }
 
+    /// 每個詞總共打過幾次（不分前文）。第一次查的時候才算，之後跟著 `record` 累加。
+    private var totals: [String: Int]?
+
+    /// 這個詞使用者總共送出過幾次。選過的單字和詞庫最常見的字，用這個比誰才是他常用的。
+    public func total(of word: String) -> Int {
+        lock.withLock {
+            if totals == nil {
+                // 只看「前一個字」的紀錄（和句首）：前兩個字的紀錄是同一次打字的另一份，會重複算。
+                var counts: [String: Int] = [:]
+                for (context, followers) in following where context.count == 1 {
+                    for (next, count) in followers { counts[next, default: 0] += count }
+                }
+                totals = counts
+            }
+            return totals?[word] ?? 0
+        }
+    }
+
+    /// 使用者實際送出的內容裡，這幾個字相連出現過幾次（看第一個字後面接的紀錄）。
+    /// 用來判斷選過的詞和詞庫的同音詞，他到底常用哪一個。
+    public func usage(of text: String) -> Int {
+        guard let first = text.first, text.count >= 2 else { return 0 }
+        let rest = text.dropFirst()
+        return lock.withLock {
+            (following[String(first)] ?? [:]).reduce(0) { $0 + ($1.key.hasPrefix(rest) ? $1.value : 0) }
+        }
+    }
+
     /// 刪掉一筆用詞紀錄（某段前文後面接的某個詞）。
 
     public func remove(context: String, next: String) {
         lock.withLock {
             following[context]?[next] = nil
+            totals = nil
             if following[context]?.isEmpty == true { following[context] = nil }
         }
         file.save { [self] in lock.withLock { following } }
@@ -102,6 +131,7 @@ public final class UserHistory: @unchecked Sendable {
             for (key, next) in pairs where next.count <= Self.maximumFollowerLength {
                 var followers = following[key, default: [:]]
                 followers[next, default: 0] += 1
+                if key.count == 1, totals != nil { totals?[next, default: 0] += 1 }
                 if followers.count > Self.maximumFollowersPerContext,
                    let weakest = followers.filter({ $0.key != next }).min(by: { ($0.value, $1.key) < ($1.value, $0.key) }) {
                     followers[weakest.key] = nil

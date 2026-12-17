@@ -41,23 +41,47 @@ final class CandidatePanel: NSPanel {
 
     /// - Parameter cursor: 組字游標在螢幕上的位置（左下角原點）。
     /// - Parameter cyclesWithTab: 列的是預測，反白的已經套用、按 Tab 換下一個；數字鍵不能選，所以不標數字。
-    func show(candidates: [String], highlighted: Int, cyclesWithTab: Bool = false, near cursor: NSRect) {
-        let rows = candidates.enumerated().map { index, candidate in
+    /// - Parameter focus: 游標移回組字區中間時，現在對著哪個字（見 `focusLine`）；放在清單最上面。
+    func show(candidates: [String], highlighted: Int, cyclesWithTab: Bool = false, focus: NSAttributedString? = nil, near cursor: NSRect) {
+        let rows: [NSView] = candidates.enumerated().map { index, candidate in
             CandidateRow(label: cyclesWithTab ? "⇥" : "\(index + 1)", text: candidate, isHighlighted: index == highlighted)
         }
-        show(rows, near: cursor)
+        show((focus.map { [FocusRow(line: $0, hint: nil)] } ?? []) + rows, near: cursor)
+    }
+
+    /// 游標移回組字區中間、還沒開選字窗：只標出現在對著哪個字。
+    /// 有些 app（LINE）不畫輸入法給的底線粗細與反白，組字區裡看不出游標在哪個字（使用者 2026-12-17）。
+    func show(focus: NSAttributedString, near cursor: NSRect) {
+        show([FocusRow(line: focus, hint: "↓ 選字　⌫ 刪掉")], near: cursor)
+    }
+
+    /// 組字區在游標附近的幾個字，正對著的那個字反白。
+    static func focusLine(marked: String, focus: Range<Int>) -> NSAttributedString {
+        let characters = Array(marked)
+        let lower = max(focus.lowerBound - 5, 0), upper = min(focus.upperBound + 5, characters.count)
+        let isDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let plain: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 18), .foregroundColor: NSColor.secondaryLabelColor]
+        let line = NSMutableAttributedString(string: lower > 0 ? "…" : "", attributes: plain)
+        line.append(NSAttributedString(string: String(characters[lower..<focus.lowerBound]), attributes: plain))
+        line.append(NSAttributedString(string: String(characters[focus]), attributes: [
+            .font: NSFont.systemFont(ofSize: 18, weight: .semibold), .foregroundColor: NSColor.white,
+            .backgroundColor: NSColor(white: isDark ? 0.42 : 0.25, alpha: 1),
+        ]))
+        line.append(NSAttributedString(string: String(characters[focus.upperBound..<upper]), attributes: plain))
+        if upper < characters.count { line.append(NSAttributedString(string: "…", attributes: plain)) }
+        return line
     }
 
     /// 預測提示：全部列出來，不反白，表示按 Tab 才會採用。標籤就是要按幾下 Tab：⇥、⇥⇥、⇥⇥⇥。
     static let maximumHints = 5
     func show(predictions: [String], near cursor: NSRect) {
-        let rows = predictions.prefix(Self.maximumHints).enumerated().map { index, prediction in
+        let rows: [NSView] = predictions.prefix(Self.maximumHints).enumerated().map { index, prediction in
             CandidateRow(label: String(repeating: "⇥", count: index + 1), text: prediction, isHighlighted: false, isHint: true)
         }
         show(rows, near: cursor)
     }
 
-    private func show(_ rows: [CandidateRow], near cursor: NSRect) {
+    private func show(_ rows: [NSView], near cursor: NSRect) {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for row in rows {
             stack.addArrangedSubview(row)
@@ -79,6 +103,36 @@ final class CandidatePanel: NSPanel {
     func hide() {
         orderOut(nil)
     }
+}
+
+/// 「現在對著哪個字」那一列。
+private final class FocusRow: NSView {
+    init(line: NSAttributedString, hint: String?) {
+        super.init(frame: .zero)
+        var views: [NSView] = [NSTextField(labelWithAttributedString: line)]
+        if let hint {
+            let label = NSTextField(labelWithString: hint)
+            label.font = .systemFont(ofSize: 11)
+            label.textColor = .secondaryLabelColor
+            views.append(label)
+        }
+        let row = NSStackView(views: views)
+        row.orientation = .horizontal
+        row.alignment = .firstBaseline
+        row.spacing = 12
+        row.edgeInsets = NSEdgeInsets(top: 3, left: 8, bottom: 3, right: 12)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: topAnchor),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor),
+            row.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 }
 
 private final class CandidateRow: NSView {
